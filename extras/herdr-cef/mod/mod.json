@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Chromium",
+  "focusable": true,
+  "palette": [
+    { "title": "New Chromium Tab", "command": "tab.new", "args": { "mod": "cef-browser", "props": { "url": "about:blank" } }, "words": "browser web cef url page" }
+  ]
+}

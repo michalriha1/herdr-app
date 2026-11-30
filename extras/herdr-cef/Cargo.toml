@@ -1,0 +1,39 @@
+[package]
+name = "herdr-cef"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Off-screen Chromium (CEF) for the Herdr cef-browser mod: renders pages to frame files, takes input over a local socket."
+
+# Not part of Herdr's workspace: a separate program the mod starts.
+[workspace]
+
+[package.metadata.cef.bundle]
+helper_name = "herdr-cef-helper"
+
+[[bin]]
+name = "herdr-cef"
+path = "src/main.rs"
+
+[[bin]]
+name = "herdr-cef-helper"
+path = "src/bin/herdr-cef-helper.rs"
+
+[[bin]]
+name = "herdr-cef-bundle"
+path = "src/bin/herdr-cef-bundle.rs"
+
+[dependencies]
+cef = { version = "=158.0.0", features = ["build-util"] }
+serde_json = "1"
+qoi = "0.4"
+semver = "1"
+anyhow = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSString", "NSThread"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"] }
+
+[profile.release]
+debug = false
