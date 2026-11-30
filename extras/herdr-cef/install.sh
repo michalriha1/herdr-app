@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds herdr-cef and installs it with the cef-browser mod.
-#   extras/herdr-cef/install.sh [--release]
+#   extras/herdr-cef/install.sh [--debug]
 # HERDR_APP_HOME picks the Herdr home (default ~/.config/herdr-app).
 # Needs: Rust, cmake, ninja, and the prebuilt CEF (CEF_PATH, or the cef crate downloads it).
 set -eu
@@ -8,8 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 home_dir=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 dest=$HOME/.local/share/herdr-cef
 cd "$here"
-profile=debug
-if [ "${1:-}" = "--release" ]; then profile=release; fi
+# Debug builds are ~50x slower at frames (encoding is CPU work): release by default.
+profile=release
+if [ "${1:-}" = "--debug" ]; then profile=debug; fi
 cargo build --bin herdr-cef-bundle
 if [ "$profile" = release ]; then
   cargo build --release --bin herdr-cef --bin herdr-cef-helper

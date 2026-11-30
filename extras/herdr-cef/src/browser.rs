@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     emit,
-    frames::{Encoder, Job, forget},
+    frames::{Encoder, Job, STRIPS, Strip, forget},
     input,
 };
 
@@ -26,7 +26,37 @@ pub struct View {
     popup_rect: Option<Rect>,
     /// Painted since the last frame was sent.
     dirty: bool,
+    /// Device-px rows repainted since then; None with `dirty` means all.
+    rows: Option<(i32, i32)>,
+    /// The device size of the last frame sent: another size resends everything.
+    sent: (i32, i32),
     seq: u64,
+}
+
+impl View {
+    /// Marks device rows `y0..y1` repainted.
+    fn touch(&mut self, y0: i32, y1: i32) {
+        if self.dirty && self.rows.is_none() {
+            return;
+        }
+        self.rows = Some(match self.rows {
+            Some((a, b)) if self.dirty => (a.min(y0), b.max(y1)),
+            _ => (y0, y1),
+        });
+        self.dirty = true;
+    }
+
+    fn touch_all(&mut self) {
+        self.dirty = true;
+        self.rows = None;
+    }
+
+    fn touch_popup(&mut self) {
+        if let Some(rect) = self.popup_rect.clone() {
+            let s = self.scale;
+            self.touch((rect.y as f32 * s) as i32 - 1, ((rect.y + rect.height) as f32 * s) as i32 + 1);
+        }
+    }
 }
 
 type Shared = Rc<RefCell<View>>;
@@ -114,21 +144,24 @@ wrap_render_handler! {
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if show == 0 {
                 let mut view = self.view.borrow_mut();
+                view.touch_popup();
                 view.popup = None;
                 view.popup_rect = None;
-                view.dirty = true;
             }
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
-            self.view.borrow_mut().popup_rect = rect.cloned();
+            let mut view = self.view.borrow_mut();
+            view.touch_popup();
+            view.popup_rect = rect.cloned();
+            view.touch_popup();
         }
 
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
+            dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
@@ -138,14 +171,35 @@ wrap_render_handler! {
             }
             let len = (width * height * 4) as usize;
             // SAFETY: CEF hands a width*height BGRA buffer valid for this call.
-            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
+            let source = unsafe { std::slice::from_raw_parts(buffer, len) };
             let mut view = self.view.borrow_mut();
             if type_ == PaintElementType::POPUP {
-                view.popup = Some((pixels, width, height));
-            } else {
-                view.page = Some((pixels, width, height));
+                view.popup = Some((source.to_vec(), width, height));
+                view.touch_popup();
+                return;
             }
-            view.dirty = true;
+            let same_size = view.page.as_ref().is_some_and(|(_, w, h)| *w == width && *h == height);
+            if !same_size {
+                view.page = Some((source.to_vec(), width, height));
+                view.touch_all();
+                return;
+            }
+            // Copy only the repainted rows. CEF's dirty rects are in view
+            // (CSS) px; take the scaled and unscaled spans both, to be safe.
+            let s = view.scale;
+            let mut span: Option<(i32, i32)> = None;
+            for r in dirty_rects.unwrap_or_default() {
+                let a = r.y.min((r.y as f32 * s) as i32);
+                let b = (r.y + r.height).max(((r.y + r.height) as f32 * s).ceil() as i32);
+                span = Some(match span { Some((x, y)) => (x.min(a), y.max(b)), None => (a, b) });
+            }
+            let (y0, y1) = span.map(|(a, b)| (a.clamp(0, height), b.clamp(0, height))).unwrap_or((0, height));
+            if let Some((page, _, _)) = view.page.as_mut() {
+                let row = (width * 4) as usize;
+                let (a, b) = (y0 as usize * row, y1 as usize * row);
+                page[a..b].copy_from_slice(&source[a..b]);
+            }
+            view.touch(y0, y1);
         }
 
         fn start_dragging(
@@ -342,7 +396,8 @@ fn open(command: &Value) {
     if with_browser(id, |browser, view| {
         resize(browser, view, width, height, scale);
         // A reopened page (the mod reloaded): send its current picture again.
-        view.borrow_mut().dirty = true;
+        view.borrow_mut().sent = (0, 0);
+        view.borrow_mut().touch_all();
         if let Some(host) = browser.host() {
             host.invalidate(PaintElementType::VIEW);
         }
@@ -358,7 +413,7 @@ fn open(command: &Value) {
         MenuBuilder::new(view.clone()),
     );
     let window_info = WindowInfo { windowless_rendering_enabled: 1, ..Default::default() };
-    let settings = BrowserSettings { windowless_frame_rate: 30, ..Default::default() };
+    let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
     let url = CefString::from(command["url"].as_str().unwrap_or("about:blank"));
     match browser_host_create_browser_sync(Some(&window_info), Some(&mut client), Some(&url), Some(&settings), None, None) {
         Some(browser) => {
@@ -523,7 +578,7 @@ pub fn handle(command: &Value, _encoder: &Encoder) -> Option<Value> {
     (!found && !id.is_empty()).then(|| json!({ "ev": "error", "id": id, "message": format!("no page `{id}`") }))
 }
 
-/// Sends each page's newest paint to the encoder when it has none in flight.
+/// Sends each page's repainted strips to the encoder when it has none in flight.
 pub fn flush_frames(encoder: &Encoder) {
     if READY.with_borrow(|ready| *ready) {
         for command in WAITING.with_borrow_mut(std::mem::take) {
@@ -541,20 +596,34 @@ pub fn flush_frames(encoder: &Encoder) {
             }
             let Some((page, width, height)) = v.page.as_ref() else { continue };
             let (width, height) = (*width, *height);
-            let mut pixels = page.clone();
-            if let (Some((popup, pw, ph)), Some(rect)) = (v.popup.as_ref(), v.popup_rect.as_ref()) {
-                blit(&mut pixels, width, height, popup, *pw, *ph, (rect.x as f32 * v.scale) as i32, (rect.y as f32 * v.scale) as i32);
+            let full = v.sent != (width, height);
+            let (y0, y1) = if full { (0, height) } else { v.rows.unwrap_or((0, height)) };
+            let row = (width * 4) as usize;
+            let popup = match (v.popup.as_ref(), v.popup_rect.as_ref()) {
+                (Some(p), Some(r)) => Some((p, (r.x as f32 * v.scale) as i32, (r.y as f32 * v.scale) as i32)),
+                _ => None,
+            };
+            let mut strips = Vec::new();
+            for index in 0..STRIPS {
+                let top = height * index as i32 / STRIPS as i32;
+                let bottom = height * (index as i32 + 1) / STRIPS as i32;
+                if bottom <= top || bottom <= y0 || top >= y1 {
+                    continue;
+                }
+                let mut bgra = page[top as usize * row..bottom as usize * row].to_vec();
+                if let Some(((pixels, pw, ph), px, py)) = popup {
+                    blit(&mut bgra, width, bottom - top, pixels, *pw, *ph, px, py - top);
+                }
+                strips.push(Strip { index, y: top, height: bottom - top, bgra });
             }
             v.dirty = false;
+            v.rows = None;
+            v.sent = (width, height);
+            if strips.is_empty() {
+                continue;
+            }
             v.seq += 1;
-            encoder.submit(Job {
-                id: id.clone(),
-                seq: v.seq,
-                width: width as u32,
-                height: height as u32,
-                bgra: pixels,
-                view: (v.width, v.height),
-            });
+            encoder.submit(Job { id: id.clone(), seq: v.seq, width: width as u32, height: height as u32, scale: v.scale, full, strips });
         }
     });
 }

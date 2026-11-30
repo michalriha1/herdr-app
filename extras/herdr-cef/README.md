@@ -18,8 +18,8 @@ Needs Rust, `cmake`, `ninja` (`brew install ninja`) and the prebuilt CEF:
 ```sh
 # CEF 158.0.6 for macOS arm64, laid out as the cef crate expects
 export CEF_PATH=$HOME/.local/share/cef
-extras/herdr-cef/install.sh            # debug build
-extras/herdr-cef/install.sh --release  # smaller and faster
+extras/herdr-cef/install.sh          # release build (use this)
+extras/herdr-cef/install.sh --debug  # ~50x slower frames, for debugging the host
 ```
 
 `install.sh` puts `herdr-cef.app` in `~/.local/share/herdr-cef/` and the mod in
@@ -43,7 +43,7 @@ write `archive.json` (`{"type":"minimal","name":"cef_binary_…","sha1":"…"}`)
 
 ## Limits
 
-- Up to 30 frames a second, each a full image; a large window on a busy page
+- Up to 60 frames a second, each a full image; a large window on a busy page
   costs CPU. Static pages cost nothing.
 - No native context menu, file pickers, or IME composition yet.
 - No proprietary codecs or DRM (prebuilt CEF).

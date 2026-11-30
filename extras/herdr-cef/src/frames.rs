@@ -1,29 +1,43 @@
-//! Encodes frames off the UI thread: BGRA from CEF to a QOI file the mod's
-//! `image()` loads. One frame per page in flight; newer paints wait and the
-//! latest wins (see `browser::flush_frames`).
+//! Encodes frames off the UI thread: BGRA from CEF to QOI files the mod's
+//! `image()` loads. A frame is cut into horizontal strips; only strips CEF
+//! repainted are sent, and they encode in parallel. One frame per page in
+//! flight; newer paints wait and the latest wins (see `browser::flush_frames`).
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::mpsc::{Receiver, Sender, channel},
 };
 
 use serde_json::{Value, json};
 
-/// How many earlier frames of a page stay on disk: the mod draws the newest
-/// over the one before, so it never shows a gap while one loads.
-const KEEP: u64 = 4;
+/// Strips per frame.
+pub const STRIPS: usize = 8;
+
+/// How many versions of a strip stay on disk: the mod draws the newest over the
+/// one before, so a strip still loading never shows a gap.
+const KEEP: usize = 3;
+
+pub struct Strip {
+    pub index: usize,
+    /// Device px.
+    pub y: i32,
+    pub height: i32,
+    /// BGRA rows.
+    pub bgra: Vec<u8>,
+}
 
 pub struct Job {
     pub id: String,
     pub seq: u64,
+    /// Device px.
     pub width: u32,
     pub height: u32,
-    /// Device pixels, BGRA, `width * height * 4` bytes.
-    pub bgra: Vec<u8>,
-    /// View size in CSS px, for the mod.
-    pub view: (i32, i32),
+    pub scale: f32,
+    /// The mod should drop strips it has (a resize).
+    pub full: bool,
+    pub strips: Vec<Strip>,
 }
 
 pub struct Encoder {
@@ -39,8 +53,9 @@ impl Encoder {
         std::thread::Builder::new()
             .name("frames".into())
             .spawn(move || {
+                let mut kept: HashMap<(String, usize), VecDeque<String>> = HashMap::new();
                 for job in inbox {
-                    let event = encode(&dir, job);
+                    let event = encode(&dir, job, &mut kept);
                     if outbox.send(event).is_err() {
                         break;
                     }
@@ -70,27 +85,49 @@ impl Encoder {
     }
 }
 
-fn encode(dir: &std::path::Path, job: Job) -> (String, Value) {
-    let Job { id, seq, width, height, mut bgra, view } = job;
-    for px in bgra.chunks_exact_mut(4) {
-        px.swap(0, 2);
-        px[3] = 255;
-    }
-    let name = format!("{id}.{seq}.qoi");
-    let event = match qoi::encode_to_vec(&bgra, width, height) {
-        Ok(bytes) => {
-            let tmp = dir.join(format!("{id}.{seq}.tmp"));
-            let path = dir.join(&name);
-            match std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)) {
-                Ok(()) => json!({ "ev": "frame", "id": id, "file": name, "seq": seq, "width": view.0, "height": view.1 }),
-                Err(error) => json!({ "ev": "error", "id": id, "message": format!("frame write: {error}") }),
+fn encode(dir: &std::path::Path, job: Job, kept: &mut HashMap<(String, usize), VecDeque<String>>) -> (String, Value) {
+    let Job { id, seq, width, height, scale, full, mut strips } = job;
+    // Every strip at once, on its own core.
+    let results: Vec<Result<(usize, i32, i32, String), String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = strips
+            .iter_mut()
+            .map(|strip| {
+                let name = format!("{id}.{seq}.{}.qoi", strip.index);
+                let path = dir.join(&name);
+                let tmp = dir.join(format!("{id}.{seq}.{}.tmp", strip.index));
+                scope.spawn(move || {
+                    for px in strip.bgra.chunks_exact_mut(4) {
+                        px.swap(0, 2);
+                        px[3] = 255;
+                    }
+                    let bytes = qoi::encode_to_vec(&strip.bgra, width, strip.height as u32).map_err(|e| e.to_string())?;
+                    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())?;
+                    Ok((strip.index, strip.y, strip.height, name))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("encoder panicked".into()))).collect()
+    });
+    let mut list = Vec::new();
+    for result in results {
+        match result {
+            Ok((index, y, h, name)) => {
+                let versions = kept.entry((id.clone(), index)).or_default();
+                versions.push_back(name.clone());
+                while versions.len() > KEEP {
+                    if let Some(old) = versions.pop_front() {
+                        let _ = std::fs::remove_file(dir.join(old));
+                    }
+                }
+                list.push(json!({ "i": index, "file": name, "y": y as f32 / scale, "h": h as f32 / scale }));
             }
+            Err(message) => return (id.clone(), json!({ "ev": "error", "id": id, "message": format!("frame: {message}") })),
         }
-        Err(error) => json!({ "ev": "error", "id": id, "message": format!("frame encode: {error}") }),
-    };
-    if seq >= KEEP {
-        let _ = std::fs::remove_file(dir.join(format!("{id}.{}.qoi", seq - KEEP)));
     }
+    let event = json!({
+        "ev": "frame", "id": id, "seq": seq, "full": full, "count": STRIPS,
+        "width": width as f32 / scale, "height": height as f32 / scale, "strips": list,
+    });
     (id, event)
 }
 

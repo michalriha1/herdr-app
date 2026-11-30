@@ -58,7 +58,8 @@ export default class CefBrowser extends View {
     const urls = shared(STORE);
     this.url = (urls && urls[this.id]) || p.url || "about:blank";
     this.status = { url: "", title: "", loading: false, canGoBack: false, canGoForward: false };
-    this.frames = [];
+    // Per strip: the newest file and the one before (drawn under it), and where it sits.
+    this.strips = [];
     this.size = null;
     this.cursor = "default";
     this.error = null;
@@ -124,7 +125,11 @@ export default class CefBrowser extends View {
   event(e) {
     switch (e.ev) {
       case "frame":
-        this.frames = [...this.frames.slice(-1), e.file];
+        if (e.full || this.strips.length !== e.count) this.strips = new Array(e.count).fill(null);
+        for (const s of e.strips) {
+          const old = this.strips[s.i];
+          this.strips[s.i] = { file: s.file, prev: old && !e.full ? old.file : null, y: s.y, h: s.h };
+        }
         break;
       case "state":
         this.status = { ...this.status, ...Object.fromEntries(Object.entries(e).filter(([k]) => k !== "ev" && k !== "id")) };
@@ -237,9 +242,12 @@ export default class CefBrowser extends View {
       .on_key_down((e, cx) => this.key("down", e, cx))
       .on_key_up((e, cx) => this.key("up", e, cx));
     el = (CURSORS[this.cursor] ?? ((x) => x.cursor_default()))(el);
-    // The newest frame over the one before, so a frame still loading never shows a gap.
-    for (const file of this.frames) {
-      el = el.child(image(`mods/${MOD}/.frames/${file}`).absolute().top(0).left(0).size_full());
+    // Each strip's newest image over the one before, so one still loading never shows a gap.
+    for (const strip of this.strips) {
+      if (!strip) continue;
+      for (const file of [strip.prev, strip.file]) {
+        if (file) el = el.child(image(`mods/${MOD}/.frames/${file}`).absolute().left(0).top(strip.y).w_full().h(strip.h));
+      }
     }
     if (this.error) {
       el = el.child(div().absolute().size_full().flex().items_center().justify_center().p(24)
