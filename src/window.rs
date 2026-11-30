@@ -709,17 +709,12 @@ impl AppWindow {
         settings::install_themes();
         crate::programs::install_icons();
         install_layouts();
-        w.reload_config(window, cx);
-        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
-        // A layout whose mods are gone (Zen, T4, ADE after the update took
-        // theirs) starts on Herdr's instead of a wall of "did not load".
-        let gone = name.as_deref().map(missing_mods).unwrap_or_default();
-        w.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
+        let missing = w.load_initial_layout(window, cx);
         #[cfg(target_os = "macos")]
         crate::macos::refresh_menus(cx);
         w.apply_look(window, cx);
         w.show_layout_notes(window, cx);
-        if let (Some(n), false) = (&name, gone.is_empty()) {
+        if let Some((n, gone)) = missing {
             let note = json!({ "title": format!("{n} needs mods that aren't here"), "body": format!("Showing Herdr instead. Missing: {}. Your {n} layout file is still there.", gone.join(", ")), "level": "info", "timeout": 12000 });
             w.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": note }), window, cx);
         }
@@ -1128,6 +1123,16 @@ impl AppWindow {
             self.watched.programs = p_time;
             self.publish(cx);
         }
+    }
+
+    fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, Vec<String>)> {
+        let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
+        // A layout whose mods are gone starts on Herdr's instead of a wall of errors.
+        let gone = name.as_deref().map(missing_mods).unwrap_or_default();
+        self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
+        // Applying options can sync the window and save clicks immediately.
+        self.reload_config(window, cx);
+        name.filter(|_| !gone.is_empty()).map(|name| (name, gone))
     }
 
     fn reset_divider_interaction(&mut self) {
@@ -6841,6 +6846,47 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
         assert_eq!(view.update(cx, |this, _| this.layout_name.clone()), "test");
         (view, cx)
+    }
+
+    #[test]
+    fn initial_options_preserve_saved_clicks() {
+        in_own_process("saved_clicks_with_options");
+    }
+
+    #[gpui::test]
+    fn saved_clicks_with_options(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("saved_clicks_with_options") { return; }
+        let authored = json!({
+            "id":"root", "type":"row",
+            "children":[{"id":"sidebar","type":"row","size":{"px":268},"children":[]}],
+            "options":{"compact":{"kind":"switch","label":"Compact","default":false,
+                "set":{"on":{"root":{"padding":6}}}}}
+        });
+        let (view, cx) = open_window(cx, "unused", "export default () => null;", json!({"id":"test","type":"row","children":[]}));
+        std::fs::write(super::layout_path("main"), authored.to_string()).unwrap();
+        let path = super::state_path("main");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(crate::settings::path(), r#"{"layouts":{"main":{"compact":true}}}"#).unwrap();
+        let mut old = authored.clone();
+        old.as_object_mut().unwrap().remove("options");
+        for saved in [old, authored.clone()] {
+            std::fs::write(&path, json!({"file":saved,"nodes":{"sidebar":{"size":{"px":44}}}}).to_string()).unwrap();
+            view.update_in(cx, |this, window, cx| {
+                let fallback: super::Node = serde_json::from_value(authored.clone()).unwrap();
+                this.layout_name = "main".into();
+                this.file_chrome = fallback.clone();
+                this.chrome = fallback;
+                this.option_projection = None;
+                this.written_state.clear();
+                this.watched.settings = None;
+                crate::mods::set_shared("layout".into(), json!("main"));
+                assert!(this.load_initial_layout(window, cx).is_none());
+                assert_eq!(this.shown_chrome().find("sidebar").unwrap().size, Some(super::Span::Px { px: 44.0 }));
+                assert!(this.shown_chrome().padding.is_some());
+                assert!(super::read_state("main").nodes.contains_key("sidebar"));
+            });
+        }
     }
 
     #[test]
