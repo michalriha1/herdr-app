@@ -521,6 +521,8 @@ pub struct AppWindow {
     core_generation: u64,
     checking_closed: bool,
     documents_watching: bool,
+    /// Machine discovery can finish after the local layout read.
+    discovering_machines: bool,
     draining: bool,
     changing_terminals: HashSet<String>,
     /// Closed terminals stay excluded until kill completes and a listing drops them.
@@ -641,6 +643,7 @@ impl AppWindow {
             core_generation: 0,
             checking_closed: false,
             documents_watching: false,
+            discovering_machines: true,
             draining: false,
             changing_terminals: HashSet::new(),
             closing_terminals: HashMap::new(),
@@ -862,6 +865,7 @@ impl AppWindow {
                     this.documents_watching = watching;
                     if watching { this.documents.entry(String::new()).or_default().connection(true, None, None); }
                     let changed = this.documents_updated(machines, vec![], window, cx);
+                    if ask_machines && std::mem::take(&mut this.discovering_machines) { cx.notify(); }
                     match listed {
                         Some(v) => this.terminals_listed(v, window, cx),
                         None => this.tend_terminals(false, window, cx),
@@ -974,9 +978,11 @@ impl AppWindow {
         tracing::info!("reconnected to the core");
         self.core_generation += 1;
         self.documents_watching = false;
+        self.discovering_machines = true;
         for (machine, slot) in &mut self.documents {
             slot.available = false;
             slot.connected = machine.is_empty();
+            slot.connecting = false;
             slot.read_attempted = false;
             slot.pending = None;
             slot.blocked = false;
@@ -2308,7 +2314,7 @@ impl AppWindow {
         // The listing every 500 ms brings the machines alone: redraw only when
         // one's state moved, or the whole window draws twice a second for nothing.
         let shown = |d: &std::collections::BTreeMap<String, crate::mirror_sync::Slot>| {
-            d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
+            d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.connecting, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
         for (machine, result) in results {
@@ -2375,6 +2381,7 @@ impl AppWindow {
                     _ => format!("{name} is {state}"),
                 }));
                 let slot = self.documents.entry(name.to_owned()).or_default();
+                slot.connecting = state == "connecting";
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
                 slot.legacy_child_lifetime = crate::hc::legacy_child_lifetime(&machine["version"]);
             }
@@ -5015,17 +5022,36 @@ impl AppWindow {
                         };
                         self.render_node(tab.shown(), focused, frame, tab_scope, rendered_dividers, cx)
                     }
-                    None if self.documents.get("").is_some_and(|s| s.layout() == "loading") => div().size_full().into_any_element(),
+                    None if self.discovering_machines || self.documents.values().any(|slot|
+                        slot.layout() == "loading" || (slot.connecting && slot.document.is_none())
+                    ) => div().size_full().into_any_element(),
                     None => {
                         let key = crate::keys::listing().into_iter().find(|(section, _, a)| section == "global" && a == "space.new")
-                            .map(|(_, k, _)| format!(" ({})", crate::keys::shortcut_label(&k)));
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(c("dim"))
-                            .child(format!("No space open. Make one{}.", key.unwrap_or_default()))
+                            .map(|(_, k, _)| crate::keys::shortcut_label(&k));
+                        let surface = c("surface");
+                        let opacity = settings::get().terminal_opacity;
+                        let radius = settings::z(pane.as_ref().and_then(|frame| frame.radius).unwrap_or_default());
+                        let label = key.as_ref().map_or_else(|| "New space".into(), |key| format!("New space ({key})"));
+                        let button = gpui_base::Button::new("empty-new-space")
+                            .debug_selector(|| label.clone()).accessibility_label(label)
+                            .min_w_0().max_w(relative(1.0)).flex().items_center().gap(settings::z(8.0))
+                            .rounded(settings::z(7.0)).px(settings::z(12.0)).py(settings::z(7.0))
+                            .bg(c("solid")).text_color(c("solid_foreground"))
+                            .text_size(settings::z(13.0)).font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer().hover(|s| s.opacity(0.88))
+                            .on_click(cx.listener(|this, _, window, cx| this.run("space.new", json!({}), window, cx)))
+                            .child(div().flex_none().child("New space"))
+                            .children(key.map(|key| div().min_w_0().truncate().text_size(settings::z(11.0)).child(key)));
+                        div().size_full().flex().items_center().justify_center().bg(surface.opacity(opacity)).rounded(radius)
+                            .child(div().w_full().max_w(settings::z(420.0)).min_w_0()
+                                .flex().flex_col().items_center().gap(settings::z(8.0))
+                                .p(settings::z(12.0)).text_center().whitespace_normal()
+                                .when(opacity < 1.0, |d| d.bg(surface).rounded(radius))
+                                .child(div().text_size(settings::z(16.0)).font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c("foreground")).child("No space open"))
+                                .child(div().w_full().text_size(settings::z(13.0)).text_color(c("muted"))
+                                    .child("A space keeps a folder, its terminals, and its agents together."))
+                                .child(button))
                             .into_any_element()
                     }
                 };
@@ -6842,6 +6868,73 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
         assert_eq!(view.update(cx, |this, _| this.layout_name.clone()), "test");
         (view, cx)
+    }
+
+    #[gpui::test]
+    fn empty_window_waits_for_remote_spaces_and_offers_new_space(cx: &mut TestAppContext) {
+        use crate::mirror::{Document, View};
+        use crate::mirror_sync::Outcome;
+        use serde_json::json;
+
+        let name = "empty_window_waits_for_remote_spaces_and_offers_new_space";
+        if !running_alone(name) { return in_own_process(name); }
+        std::fs::create_dir_all(crate::mods::app_dir()).unwrap();
+        std::fs::write(crate::keys::path(), r#"{"global":{"ctrl-> ctrl-n":"space.new"}}"#).unwrap();
+        let (view, cx) = open_window(cx, "unused", "export default class {}", json!({
+            "id": "main", "type": "block", "content": { "tab": "active" }
+        }));
+        let bound = if cfg!(target_os = "macos") { "New space (⌃>, ⌃N)" } else { "New space (Ctrl >, Ctrl N)" };
+        let button = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds(bound)
+        };
+        let machines = |state| Some(json!({"machines": [{"name": "remote", "state": state}]}));
+
+        view.update_in(cx, |this, window, cx| {
+            this.discovering_machines = true;
+            this.documents_updated(None, vec![(String::new(), Outcome::Read(Document::default(), 0))], window, cx);
+            this.initial_view = Some(serde_json::from_value::<View>(json!({"active": "remote/space", "spaces": {}, "tabs": {}, "recent": [], "attention": {}})).unwrap());
+        });
+        assert!(button(cx).is_none(), "the initial machine list is pending");
+
+        for state in ["connecting", "connected"] {
+            view.update_in(cx, |this, window, cx| {
+                this.documents_updated(machines(state), vec![], window, cx);
+                this.discovering_machines = false;
+            });
+            assert!(button(cx).is_none(), "remote layout pending while {state}");
+        }
+
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(None, vec![("remote".into(), Outcome::Unavailable("offline".into()))], window, cx);
+        });
+        assert!(button(cx).is_some(), "a failed initial read settles the empty view");
+
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(machines("connecting"), vec![], window, cx);
+            this.documents_updated(machines("connected"), vec![], window, cx);
+            let remote = serde_json::from_value(json!({
+                "spaces": [{"id": "space", "name": "Remote", "folder": "/repo", "tabs": [{"id": "tab", "name": "Work"}]}]
+            })).unwrap();
+            this.documents_updated(None, vec![("remote".into(), Outcome::Read(remote, 1))], window, cx);
+            assert_eq!(this.model.active_space().map(|s| s.id.as_str()), Some("remote/space"));
+        });
+        assert!(button(cx).is_none(), "the remote tab is shown");
+
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(machines("unreachable"), vec![("remote".into(), Outcome::Read(Document::default(), 2))], window, cx);
+        });
+        assert!(button(cx).is_some(), "confirmed empty with the configured shortcut");
+
+        std::fs::write(crate::keys::path(), r#"{"global":{}}"#).unwrap();
+        view.update(cx, |_, cx| cx.notify());
+        assert!(button(cx).is_none(), "the old shortcut is gone");
+        let unbound = cx.debug_bounds("New space").expect("an unbound action still has a button");
+        cx.simulate_click(unbound.center(), gpui::Modifiers::default());
+        view.update(cx, |this, _| {
+            // The test core is offline, so the command reports the failed launch to the user.
+            assert!(this.copies.values().any(|copy| copy.inst.props["title"] == "space.new failed"));
+        });
     }
 
     #[test]
