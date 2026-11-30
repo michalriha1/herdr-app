@@ -165,7 +165,7 @@ the highlighted line shows where it will land.
   records the starter as `parent` (see `terminals()`). Parent addresses use
   the app's machine names, or a bare ID for this computer, when they can be
   mapped; otherwise they stay as the core reported them. They belong to their
-  parent's tab without a pane; the `agents` mod shows them,
+  parent's tab without a pane; the default sidebar shows them,
   `terminal.peek` opens one, `terminal.keep` gives one a pane.
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
@@ -183,16 +183,24 @@ the highlighted line shows where it will land.
 
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
-shown one's name. Herdr ships `main` ("Herdr": spaces by machine and the
-agents list on the left, `workspace-chrome`; tabs as pills with a + menu
-that starts a terminal or any installed agent, `new-menu`; panes as cards
-with a header; Files and Changes panels on the right, `files` and
-`changes`, opened from the tab bar and remembered per space (which ones:
-shared `"workspace.panels"`, set by the welcome); a status bar,
-`workspace-status`), and as examples `terminals` ("Terminals": tabs in
-the title bar, panes as cards, a space picker) and `win98`
-("Herdr 98": a whole desktop in one mod, `win98`). Add a layout by
-writing a new file. The Files panel supports Windows folder paths with spaces,
+shown one's name. The default is `main` ("Herdr"). Its active tab joins
+the terminal surface, with Files and Changes beside the panes when open.
+`sheet-side` groups spaces by machine and shows agents and their helpers.
+`sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
+Changes panel per space. The welcome sets which panels are available in
+shared `"workspace.panels"`. `sheet-pane` draws pane headers and
+`sheet-status` shows the branch and agent counts.
+
+Under Settings > Look, Pane gaps sets the space between split panes
+(off, 4, 8 or 12), and Sidebar button chooses whether the button folds
+the sidebar to a rail or hides it. These choices are saved under
+`settings.json`'s `layouts.main` as `pane_gaps` and `sidebar_button`.
+The sidebar remembers its size, and machine groups remember their folds.
+Agent and helper groups fold for the current session.
+
+Herdr also ships `terminals` ("Terminals", with tabs in the title bar and
+a space picker) and `win98` ("Herdr 98", a desktop in the `win98` mod).
+Add a layout by writing a new file. The Files panel supports Windows folder paths with spaces,
 parentheses and apostrophes, and preserves Unicode file and folder names
 (including Chinese). Directory links expand as folders; their contents load
 only when expanded. For either panel, put `bare` in the layout block's
@@ -201,9 +209,8 @@ only when expanded. For either panel, put `bare` in the layout block's
 panel's border, rounded corners and background so the layout's surface
 shows through. It uses a 32 pt header without a line beneath it.
 
-Personal layouts can use `sheet-side` (Spaces and Agents lists, sidebar
-header and footer), `sheet-tabs` (tab strip and panel controls),
-`sheet-pane` (pane header), and `sheet-status` (status row).
+Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
+`pane`, `workspace-chrome`, and `workspace-status` mods.
 
 **Herdr's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
