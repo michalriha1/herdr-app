@@ -698,6 +698,43 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for platform in ["linux", "windows"] {
+        for (width, sidebar, panels) in [(640, 268, true), (530, 268, false), (420, 268, false), (420, 44, true)] {
+            let mut values = fixture(true, props(), updates("current", "current"));
+            values.insert("checking".into(), json!(true));
+            values.insert("window".into(), json!({"platform":platform,"buttons":true,"maximized":true}));
+            values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
+            values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
+            let setup = format!("this.rowWidth = {} * 1.6;", width - sidebar);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
+            for visible in ["tab-tab1", "tab-new", "win-min.svg", "win-restore.svg", "win-close.svg"] {
+                assert!(tree.contains(visible), "{platform}, {width}, {sidebar}: {tree}");
+            }
+            assert_eq!(tree.contains("mods/files/file.svg"), panels, "{tree}");
+            assert_eq!(tree.contains("mods/changes/changes.svg"), panels, "{tree}");
+        }
+    }
+}
+
+#[gpui::test]
+fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 11), (true, 44, 11)] {
+        let mut values = fixture(true, props(), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":fullscreen,"buttons":false}));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
+        let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, None).unwrap();
+        assert!(tree.lines().next().unwrap().contains(&format!(".pl[Number({inset}.0)]")), "{tree}");
+        assert!(!tree.contains("mods/tabs/win-"), "{tree}");
+    }
+}
+
+#[gpui::test]
 fn windows_tab_buttons_use_matching_vector_icons(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
