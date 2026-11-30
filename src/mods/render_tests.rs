@@ -220,6 +220,11 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             })
         });
     }
+    module = module.component("WebView", |_, _, _| gpui::IntoElement::into_any_element(gpui::div()));
+    module = module.function("newWebviewId", |_| Ok("web-fixture".into()));
+    for name in ["webview", "webviewGo", "webviewClose"] {
+        module = module.function(name, |_| Ok(HostValue::Null));
+    }
     for name in ["feedbackPasteImage", "feedbackClearImages", "feedbackAttachImages"] {
         module = module.function(name, |_| Ok(HostValue::Null));
     }

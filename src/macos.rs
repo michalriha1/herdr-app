@@ -100,6 +100,8 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
         Menu::new("Edit").items([
             MenuItem::os_action("Copy", ShellAction::new("terminal.copy"), OsAction::Copy),
             MenuItem::os_action("Paste", ShellAction::new("terminal.paste"), OsAction::Paste),
+            // A web view with the keyboard takes these as copy:/paste:/selectAll:.
+            MenuItem::os_action("Select All", ShellAction::new("terminal.select_all"), OsAction::SelectAll),
             MenuItem::separator(),
             command("Find…", "terminal.search"),
         ]),

@@ -2116,8 +2116,8 @@ impl AppWindow {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
-                    if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                    if let Some(Content::Mod { name, props }) = p.content() {
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -4897,6 +4897,9 @@ impl AppWindow {
         if n.window_drag {
             el = self.window_drag(el, cx);
         }
+        if let Some(drop) = n.url_drop.clone() {
+            el = url_drop(el, drop);
+        }
         let el = match &n.kind {
             Kind::Block { content } => {
                 let inner = self.render_block(n, content, focused, scope, rendered_dividers, cx);
@@ -5785,6 +5788,24 @@ fn float_mod(id: &str, name: &str, props: &Value) -> (String, Instance) {
     let mut props = if props.is_object() { props.clone() } else { json!({}) };
     props["float"] = json!(id);
     (floats::slot(id), Instance { name: name.to_owned(), props })
+}
+
+/// A layout node's `url_drop`: each dropped link opens a tab of its mod.
+fn url_drop(el: Div, drop: crate::layout::UrlDrop) -> Div {
+    let highlight = crate::settings::try_color("accent").map(|c| c.opacity(0.18));
+    el.drag_over::<gpui::ExternalUrls>(move |style, _, _, _| match highlight {
+        Some(color) => style.bg(color),
+        None => style.opacity(0.85),
+    })
+    .on_drop(move |urls: &gpui::ExternalUrls, _, cx| {
+        cx.stop_propagation();
+        for url in &urls.urls {
+            let mut props = drop.props.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
+            props["url"] = json!(url);
+            props["id"] = json!(crate::webview::new_id());
+            mods::request(mods::Request::Run { name: "tab.new".into(), args: json!({ "mod": drop.name, "props": props }) });
+        }
+    })
 }
 
 /// A pane header's slot and copy, told which pane it sits on (a mod pane has no terminal).

@@ -1009,11 +1009,53 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    /// HERDR: platform views placed this frame (see [`Window::insert_native_view`]).
+    native_views: Vec<NativeViewRecord>,
+}
+
+/// HERDR: one platform view an element placed during prepaint.
+#[derive(Clone, Debug)]
+struct NativeViewRecord {
+    id: u64,
+    bounds: Bounds<Pixels>,
+    content_mask: ContentMask<Pixels>,
+    /// `hitboxes.len()` when it was placed: later hitboxes are in front of it.
+    hitboxes_index: usize,
+}
+
+/// HERDR: where a platform view (an `NSView` the host keeps above GPUI's own
+/// view) sits in the frame just drawn. Reported to the observer set with
+/// [`set_native_view_observer`] after every draw, cached views included.
+#[derive(Clone, Debug)]
+pub struct NativeViewFrame {
+    /// What the element passed to [`Window::insert_native_view`].
+    pub id: u64,
+    /// The element's bounds, in window coordinates.
+    pub bounds: Bounds<Pixels>,
+    /// The part of `bounds` its content mask lets show.
+    pub visible: Bounds<Pixels>,
+    /// Parts of `visible` covered by mouse-blocking elements drawn in front
+    /// (popovers, overlays, menus). A platform view always draws above GPUI,
+    /// so the host decides what to do when this is not empty.
+    pub occluded_by: Vec<Bounds<Pixels>>,
+}
+
+type NativeViewObserver = Box<dyn FnMut(&mut Window, &[NativeViewFrame])>;
+
+thread_local! {
+    static NATIVE_VIEW_OBSERVER: RefCell<Option<NativeViewObserver>> = const { RefCell::new(None) };
+}
+
+/// HERDR: called after each window draw with the platform views it placed
+/// (an empty list when none). One observer per thread; a second call replaces it.
+pub fn set_native_view_observer(observer: impl FnMut(&mut Window, &[NativeViewFrame]) + 'static) {
+    NATIVE_VIEW_OBSERVER.with(|slot| *slot.borrow_mut() = Some(Box::new(observer)));
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
+    native_views_index: usize,
     tooltips_index: usize,
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
@@ -1070,10 +1112,12 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            native_views: Vec::new(),
         }
     }
 
     pub(crate) fn clear(&mut self) {
+        self.native_views.clear();
         self.element_states.clear();
         self.accessed_element_states.clear();
         self.mouse_listeners.clear();
@@ -3488,6 +3532,7 @@ impl Window {
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.rendered_frame_size = Some((self.viewport_size, self.scale_factor));
         self.next_frame.clear();
+        self.report_native_views();
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -3948,6 +3993,7 @@ impl Window {
     pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
         PrepaintStateIndex {
             hitboxes_index: self.next_frame.hitboxes.len(),
+            native_views_index: self.next_frame.native_views.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
@@ -3957,6 +4003,17 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        // HERDR: native views keep their place among the reused hitboxes.
+        let hitbox_shift = self.next_frame.hitboxes.len() as isize - range.start.hitboxes_index as isize;
+        self.next_frame.native_views.extend(
+            self.rendered_frame.native_views
+                [range.start.native_views_index..range.end.native_views_index]
+                .iter()
+                .map(|record| NativeViewRecord {
+                    hitboxes_index: (record.hitboxes_index as isize + hitbox_shift) as usize,
+                    ..record.clone()
+                }),
+        );
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -5340,6 +5397,54 @@ impl Window {
         hitbox
     }
 
+    /// HERDR: says a platform view the host owns (`id`) sits at `bounds` this
+    /// frame. Call during prepaint. Cached views replay the call, so the
+    /// observer set with [`set_native_view_observer`] sees every view on screen
+    /// after each draw, and which are absent (hidden tabs, closed panes).
+    pub fn insert_native_view(&mut self, id: u64, bounds: Bounds<Pixels>) {
+        self.invalidator.debug_assert_prepaint();
+        let record = NativeViewRecord {
+            id,
+            bounds,
+            content_mask: self.content_mask(),
+            hitboxes_index: self.next_frame.hitboxes.len(),
+        };
+        self.next_frame.native_views.push(record);
+    }
+
+    fn report_native_views(&mut self) {
+        let Some(mut observer) = NATIVE_VIEW_OBSERVER.with(|slot| slot.borrow_mut().take()) else {
+            return;
+        };
+        let frame = &self.rendered_frame;
+        let views: Vec<NativeViewFrame> = frame
+            .native_views
+            .iter()
+            .map(|record| {
+                let visible = record.bounds.intersect(&record.content_mask.bounds);
+                let occluded_by = frame.hitboxes[record.hitboxes_index.min(frame.hitboxes.len())..]
+                    .iter()
+                    .filter(|hitbox| {
+                        matches!(
+                            hitbox.behavior,
+                            HitboxBehavior::BlockMouse | HitboxBehavior::BlockMouseExceptScroll
+                        )
+                    })
+                    .map(|hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds).intersect(&visible))
+                    .filter(|covered| covered.size.width > px(0.) && covered.size.height > px(0.))
+                    .collect();
+                NativeViewFrame { id: record.id, bounds: record.bounds, visible, occluded_by }
+            })
+            .collect();
+        observer(self, &views);
+        NATIVE_VIEW_OBSERVER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(observer);
+            }
+        });
+    }
+
     /// Set a hitbox which will act as a control area of the platform window.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -5714,6 +5819,23 @@ impl Window {
                         cx.active_drag = Some(AnyDrag {
                             value: Arc::new(paths.clone()),
                             view: cx.new(|_| paths).into(),
+                            cursor_offset: position,
+                            cursor_style: None,
+                            external_payload_source: None,
+                        });
+                    }
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    })
+                }
+                FileDropEvent::EnteredUrls { position, urls } => {
+                    self.mouse_position = position;
+                    if cx.active_drag.is_none() {
+                        cx.active_drag = Some(AnyDrag {
+                            value: Arc::new(urls.clone()),
+                            view: cx.new(|_| urls).into(),
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,

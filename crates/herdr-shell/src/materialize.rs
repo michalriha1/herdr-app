@@ -388,6 +388,8 @@ struct Behavior {
     /// script had no way to.
     on_mouse_down_out: Option<CallbackId>,
     on_drop: Option<CallbackId>,
+    /// HERDR: `on_url_drop(handler)`: links dropped from outside GPUI.
+    on_url_drop: Option<CallbackId>,
     drag_paths: Option<crate::DraggedPaths>,
     /// Wheel and trackpad scrolling over this element.
     on_scroll_wheel: Option<CallbackId>,
@@ -613,6 +615,7 @@ impl Behavior {
             || self.on_hover.is_some()
             || self.on_key_down.is_some()
             || self.on_drop.is_some()
+            || self.on_url_drop.is_some()
             || self.drag_paths.is_some()
             || self.on_key_up.is_some()
             || self.on_modifiers_changed.is_some()
@@ -2219,6 +2222,14 @@ where
             }
         });
     }
+    if let Some(callback) = behavior.on_url_drop {
+        let runtime = Rc::downgrade(runtime);
+        element = element.on_drop(move |urls: &gpui::ExternalUrls, window, cx| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.dispatch_url_drop(callback, urls, window, cx);
+            }
+        });
+    }
     if let Some(callback) = behavior.on_key_down {
         let runtime = Rc::downgrade(runtime);
         element = element.on_key_down(move |event, window, cx| {
@@ -2489,6 +2500,7 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
         ("on_key_down", behavior.on_key_down.is_some()),
         ("on_key_up", behavior.on_key_up.is_some()),
         ("on_drop", behavior.on_drop.is_some()),
+        ("on_url_drop", behavior.on_url_drop.is_some()),
         ("drag_paths", behavior.drag_paths.is_some()),
         (
             "on_modifiers_changed",
@@ -3223,6 +3235,7 @@ pub(in crate::materialize) fn resolve_ops(
                 "on_mouse_up_forward" => behavior.on_mouse_up.push((MouseButton::Navigate(NavigationDirection::Forward), *id)),
                 "on_mouse_down_out" => behavior.on_mouse_down_out = Some(*id),
                 "on_drop" => behavior.on_drop = Some(*id),
+                "on_url_drop" => behavior.on_url_drop = Some(*id),
                 "on_scroll_wheel" => behavior.on_scroll_wheel = Some(*id),
                 "on_pinch" => behavior.on_pinch = Some(*id),
                 "on_resize" => behavior.on_resize = Some(*id),

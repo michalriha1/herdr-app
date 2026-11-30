@@ -293,9 +293,15 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("feedbackPasteImage", Value::Null),
         ("feedbackAttachImages", json!([])),
         ("feedbackClearImages", Value::Null),
+        ("webview", Value::Null),
+        ("webviewGo", Value::Null),
+        ("webviewClose", Value::Null),
+        ("newWebviewId", json!("web-ks")),
     ];
 
-    let mut module = HostModule::new("herdr").declarations(declarations);
+    let mut module = HostModule::new("herdr")
+        .declarations(declarations)
+        .component("WebView", |_, _, _| gpui::IntoElement::into_any_element(gpui::div()));
 
     for (name, value) in sync_values {
         let state = state.clone();

@@ -700,6 +700,24 @@ impl ExternalPaths {
     }
 }
 
+/// HERDR: links dragged in from outside GPUI (a browser, a native web view in
+/// this window) rather than files. `text` is the plain text offered beside
+/// them, such as a link's title or a selection.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct ExternalUrls {
+    /// The dragged URLs, as given (http, https, and any other scheme).
+    pub urls: Vec<String>,
+    /// Plain text offered with the drag, if any.
+    pub text: Option<String>,
+}
+
+impl Render for ExternalUrls {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // The platform draws the drag image.
+        Empty
+    }
+}
+
 /// Data offered to the platform when an internal drag leaves the window and is
 /// promoted to a native drag session.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -741,6 +759,14 @@ pub enum FileDropEvent {
         position: Point<Pixels>,
         /// The paths of the files that are being dragged.
         paths: ExternalPaths,
+    },
+    /// HERDR: links, not files, have entered the window. Pending, Submit and
+    /// Exited follow as for files; `on_drop::<ExternalUrls>` receives them.
+    EnteredUrls {
+        /// The position of the mouse relative to the window.
+        position: Point<Pixels>,
+        /// The dragged links.
+        urls: ExternalUrls,
     },
     /// The files are being dragged over the window
     Pending {

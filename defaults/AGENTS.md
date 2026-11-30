@@ -298,6 +298,10 @@ Properties any node can have:
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:
   `.on_mouse_down("left", (_e, cx) => cx.stop_propagation())`.
+- `url_drop: {"mod": "browser", "props": {...}}`: links dragged onto the node (from
+  a browser, or out of a web view) each open a tab of that mod with
+  `props: {...props, url, id}`. The node lights up while a link is over it. Put it
+  on a sidebar column to make the whole sidebar a drop target.
 - Root only: `"titlebar": "none"` hides the system title bar so the layout
   draws its own (a bar mod in a `window_drag` block). macOS keeps its window
   buttons over the layout at `"traffic_lights": [x, y]` (px); leave them
@@ -1306,7 +1310,15 @@ definite height from their container: a `flex_1()` chain with no explicit
 plain scroll area and the virtual-list pair; `list` and `uniform_list` keep
 their own position, so pair a `Scrollbar` of the same id instead.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
-`event.paths` (absolute paths). The feedback form accepts dropped images with
+`event.paths` (absolute paths). `.on_url_drop((event, cx) => …)` receives dragged
+links instead: `event.urls` and `event.text` (the plain text dragged with them, or null).
+Web pages (macOS): `WebView.new(id, { url, pane, newTabMod })` from `herdr` draws a native
+page filling its parent; `webview(id)` reads its url, title and history state,
+`webviewGo(id, "back" | "forward" | "reload" | "stop" | "focus" | "load", url?)` drives it,
+and `webviewClose(id)` ends it (call it from `close()`). The same id is the same page
+across renders and copies. The page draws above Herdr, so it hides while a popover or
+overlay covers it. The shipped `browser` mod is a complete example:
+`tab.new {mod: "browser", props: {url}}`. The feedback form accepts dropped images with
 the same limits, previews and removal as picked images.
 `.id("file-row").drag_paths([absolutePath], { on: machine })` makes a plain layout
 element a file/folder drag source for terminals. Omit `on` (or use null)

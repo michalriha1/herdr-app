@@ -132,6 +132,10 @@ import {
   feedbackPickImages,
   feedbackAttachImages,
   feedbackClearImages,
+  webview,
+  webviewGo,
+  webviewClose,
+  newWebviewId,
   sendFeedback,
   settings,
   keys,
@@ -459,6 +463,10 @@ export default class KitchenSink extends View {
     void feedbackPasteImage();
     void feedbackAttachImages(["pixel.png"]);
     feedbackClearImages();
+    const webId = newWebviewId();
+    void webview(webId);
+    webviewGo(webId, "reload");
+    webviewClose(webId);
     void settings();
     void keys();
     const overlayId = openOverlay({ mod: "kitchen-sink", kind: "dialog", width: 320, height: 240 });

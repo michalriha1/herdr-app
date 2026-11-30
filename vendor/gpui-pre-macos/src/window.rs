@@ -1077,10 +1077,13 @@ impl MacWindow {
                 target_screen,
             );
             assert!(!native_window.is_null());
+            // HERDR: links too (a browser, or a web view inside this window).
             let () = msg_send![
                 native_window,
-                registerForDraggedTypes:
-                    NSArray::arrayWithObject(nil, NSFilenamesPboardType)
+                registerForDraggedTypes: NSArray::arrayWithObjects(
+                    nil,
+                    &[NSFilenamesPboardType, ns_string("public.url"), ns_string("public.utf8-plain-text")],
+                )
             ];
             let () = msg_send![
                 native_window,
@@ -2595,7 +2598,46 @@ extern "C" fn reset_cursor_rects(this: &Object, _: Sel) {
 }
 
 extern "C" fn handle_key_equivalent(this: &Object, _: Sel, native_event: id) -> BOOL {
+    // HERDR: a platform view inside GPUI's (a web view) that has the keyboard
+    // gets key equivalents the AppKit way: it, then the menu bar (Copy, Paste,
+    // and every herdr command with a menu item). GPUI's keymap would otherwise
+    // send Cmd-C to whatever GPUI element had focus before.
+    if native_subview_has_keyboard(this) {
+        return unsafe { msg_send![super(this, class!(NSView)), performKeyEquivalent: native_event] };
+    }
     handle_key_event(this, native_event, true)
+}
+
+/// HERDR: whether the window's first responder is a view inside this one
+/// rather than this view.
+fn native_subview_has_keyboard(this: &Object) -> bool {
+    unsafe {
+        let window: id = msg_send![this, window];
+        if window == nil {
+            return false;
+        }
+        let responder: id = msg_send![window, firstResponder];
+        if responder == nil || std::ptr::eq(responder as *const Object, this as *const Object) {
+            return false;
+        }
+        let is_view: BOOL = msg_send![responder, isKindOfClass: class!(NSView)];
+        if is_view != YES {
+            return false;
+        }
+        let inside: BOOL = msg_send![responder, isDescendantOf: this];
+        inside == YES
+    }
+}
+
+/// HERDR: a click on GPUI's own content takes the keyboard back from a
+/// platform view inside it.
+fn reclaim_keyboard(this: &Object) {
+    if native_subview_has_keyboard(this) {
+        unsafe {
+            let window: id = msg_send![this, window];
+            let _: BOOL = msg_send![window, makeFirstResponder: this];
+        }
+    }
 }
 
 extern "C" fn handle_key_down(this: &Object, _: Sel, native_event: id) {
@@ -2813,6 +2855,14 @@ extern "C" fn handle_view_event(this: &Object, _: Sel, native_event: id) {
     let mut lock = window_state.as_ref().lock();
     let window_height = lock.content_size().height;
     let native_event_type = unsafe { native_event.eventType() };
+    if matches!(
+        native_event_type,
+        NSEventType::NSLeftMouseDown | NSEventType::NSRightMouseDown | NSEventType::NSOtherMouseDown
+    ) {
+        drop(lock);
+        reclaim_keyboard(this);
+        lock = window_state.as_ref().lock();
+    }
     match native_event_type {
         NSEventType::NSLeftMouseDown => {
             // AppKit owns `native_event` for the callback; retain it so the drag session can still
@@ -3630,8 +3680,13 @@ extern "C" fn dragging_entered(this: &Object, _: Sel, dragging_info: id) -> NSDr
     let is_source_window = is_drag_from_this_window(this, dragging_info);
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
-    let paths = external_paths_from_event(dragging_info);
-    if let Some(event) = paths.map(|paths| FileDropEvent::Entered { position, paths })
+    let event = match external_paths_from_event(dragging_info) {
+        Some(paths) => Some(FileDropEvent::Entered { position, paths }),
+        // HERDR: a link drag carries no files.
+        None => external_urls_from_event(dragging_info)
+            .map(|urls| FileDropEvent::EnteredUrls { position, urls }),
+    };
+    if let Some(event) = event
         && send_file_drop_event(window_state, event)
     {
         if is_source_window {
@@ -3683,6 +3738,40 @@ fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths
         paths.push(PathBuf::from(path))
     }
     Some(ExternalPaths(paths))
+}
+
+/// HERDR: the links on a drag's pasteboard (`public.url` items, or text that
+/// is one URL), with the plain text offered beside them.
+fn external_urls_from_event(dragging_info: *mut Object) -> Option<gpui::ExternalUrls> {
+    let pasteboard: id = unsafe { msg_send![dragging_info, draggingPasteboard] };
+    let read = |item: id, kind: &str| -> Option<String> {
+        let value: id = unsafe { msg_send![item, stringForType: ns_string(kind)] };
+        if value == nil {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(NSString::UTF8String(value)).to_string_lossy().into_owned() };
+        (!text.is_empty()).then_some(text)
+    };
+    let mut urls = Vec::new();
+    let items: id = unsafe { msg_send![pasteboard, pasteboardItems] };
+    if items != nil {
+        let count: NSUInteger = unsafe { msg_send![items, count] };
+        for index in 0..count {
+            let item: id = unsafe { msg_send![items, objectAtIndex: index] };
+            if let Some(url) = read(item, "public.url") {
+                urls.push(url);
+            }
+        }
+    }
+    let text = read(pasteboard, "public.utf8-plain-text");
+    if urls.is_empty()
+        && let Some(text) = text.as_deref().map(str::trim)
+        && !text.contains(char::is_whitespace)
+        && (text.starts_with("http://") || text.starts_with("https://"))
+    {
+        urls.push(text.to_owned());
+    }
+    (!urls.is_empty()).then_some(gpui::ExternalUrls { urls, text })
 }
 
 extern "C" fn conclude_drag_operation(this: &Object, _: Sel, _: id) {

@@ -1494,6 +1494,8 @@ const ELEMENT_METHODS: &str = r#"    /**
     drag_paths<Self extends Element>(this: Self, paths: string[], options?: { on?: string | null }): Self;
     /** Files dropped from outside the app, as absolute paths. Use on a plain layout element. */
     on_drop<Self extends Element>(this: Self, handler: (event: { paths: string[] }, cx: Context) => void): Self;
+    /** Links dropped from outside the app or from a web view (urls), with any plain text dragged beside them. Use on a plain layout element. */
+    on_url_drop<Self extends Element>(this: Self, handler: (event: { urls: string[]; text: string | null }, cx: Context) => void): Self;
     /**
      * GPUI `InteractiveElement::on_scroll_wheel`: wheel and trackpad scrolling
      * over this element.
@@ -4159,6 +4161,7 @@ mod tests {
         "on_window_mouse_up",
         "on_mouse_down_out",
         "on_drop",
+        "on_url_drop",
         "on_size_change",
         "drag_paths",
         "on_scroll_wheel",

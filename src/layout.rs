@@ -589,10 +589,25 @@ pub struct Node {
     /// Dragging this node moves the window; a double-click maximizes it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub window_drag: bool,
+    /// Links dropped on this node (from a browser, or a web view) each open a
+    /// tab of this mod: `tab.new {mod, props: {...props, url, id}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_drop: Option<UrlDrop>,
     /// Root only: blur what's behind the window where the system can, so
     /// colors with alpha show the desktop through frosted glass.
     #[serde(default, skip_serializing_if = "is_false")]
     pub window_blur: bool,
+}
+
+/// What a node does with dropped links (`url_drop`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UrlDrop {
+    /// The mod each link opens in, as a tab (e.g. `browser`).
+    #[serde(rename = "mod")]
+    pub name: String,
+    /// More props for it; `url` and a fresh `id` are added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub props: Option<serde_json::Value>,
 }
 
 impl Serialize for Node {
@@ -654,6 +669,7 @@ impl Node {
             link_handlers: Vec::new(),
             toast: None,
             window_drag: false,
+            url_drop: None,
             window_blur: false,
         }
     }

@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Browser",
+  "focusable": true,
+  "palette": [
+    { "title": "New Browser Tab", "command": "tab.new", "args": { "mod": "browser", "props": { "url": "about:blank" } }, "words": "web view url page" }
+  ]
+}

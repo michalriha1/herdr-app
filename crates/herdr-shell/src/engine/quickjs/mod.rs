@@ -4371,6 +4371,28 @@ impl ShellRuntime {
         });
     }
 
+    /// HERDR: links dropped from outside GPUI (a browser, a web view).
+    pub(crate) fn dispatch_url_drop(
+        self: &Rc<Self>,
+        id: CallbackId,
+        urls: &gpui::ExternalUrls,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let list = urls.urls.clone();
+        let text = urls.text.clone();
+        self.dispatch_simple_event(id, "url drop", window, cx, move |ctx| {
+            let payload = Object::new(ctx.clone())?;
+            let array = rquickjs::Array::new(ctx.clone())?;
+            for (index, url) in list.into_iter().enumerate() {
+                array.set(index, url)?;
+            }
+            payload.set("urls", array)?;
+            payload.set("text", text)?;
+            Ok(payload)
+        });
+    }
+
     /// Delivers one dispatched action to a script handler.
     ///
     /// The id is handed over even though the handler was registered for one
@@ -7497,6 +7519,7 @@ impl ShellRuntime {
                 "on_window_mouse_up",
                 "on_mouse_down_out",
                 "on_drop",
+                "on_url_drop",
                 "on_scroll_wheel",
                 "on_pinch",
                 "on_action",
@@ -8514,6 +8537,7 @@ impl ShellRuntime {
             | "on_modifiers_changed"
             | "on_mouse_down_out"
             | "on_drop"
+            | "on_url_drop"
             | "on_scroll_wheel"
             | "on_pinch"
             | "tab_bar"
@@ -10523,6 +10547,7 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
         "on_modifiers_changed" => "on_modifiers_changed",
         "on_mouse_down_out" => "on_mouse_down_out",
         "on_drop" => "on_drop",
+        "on_url_drop" => "on_url_drop",
         "on_scroll_wheel" => "on_scroll_wheel",
         "on_pinch" => "on_pinch",
         "on_item_click" => "on_item_click",

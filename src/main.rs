@@ -38,6 +38,7 @@ mod terminal;
 mod update;
 mod update_notes;
 mod vt;
+mod webview;
 mod win32_keys;
 mod window;
 
@@ -214,6 +215,7 @@ fn main() {
             .detach();
             #[cfg(target_os = "macos")]
             macos::init(cx);
+            webview::init();
             if fresh {
                 let width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
                 let zoom = settings::first_zoom(width);

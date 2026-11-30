@@ -499,6 +499,11 @@ pub fn shared(key: &str) -> Option<Value> {
 }
 
 /// Sets a value every mod can read (persisted in shared.json); mods re-render.
+/// The pane herdr has focused, from the snapshot mods read.
+pub fn focused_pane() -> Option<String> {
+    SNAPSHOT.with(|s| s.borrow().focused.get("pane").and_then(Value::as_str).map(str::to_owned))
+}
+
 pub fn set_shared(key: String, value: Value) {
     if with_shared(|s| s.set(key, value)) {
         request(Request::Refresh);
@@ -1474,6 +1479,21 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             let path = a.string(0)?.to_owned();
             Ok(async move { crate::files::next_change(path).await.map(|v| to_host(&json!(v))).map_err(HostError::new) })
         })
+        .component("WebView", crate::webview::element)
+        .function("webview", |a| Ok(to_host(&crate::webview::status(a.string(0)?))))
+        .function("webviewGo", |a| {
+            let url = match a.get(2) {
+                Some(HostValue::Str(s)) => Some(s.clone()),
+                _ => None,
+            };
+            crate::webview::go(a.string(0)?, a.string(1)?, url.as_deref()).map_err(HostError::new)?;
+            Ok(HostValue::Null)
+        })
+        .function("webviewClose", |a| {
+            crate::webview::close(a.string(0)?);
+            Ok(HostValue::Null)
+        })
+        .function("newWebviewId", |_| Ok(crate::webview::new_id().into()))
         .async_function("nextCommand", move |_| {
             let rx = commands.clone();
             Ok(async move { rx.recv().await.map(HostValue::Str).map_err(|_| HostError::new("herdr-app is shutting down")) })

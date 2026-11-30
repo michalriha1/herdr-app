@@ -227,6 +227,8 @@ export interface PaneInfo {
    *  pane, mod, tab, title, name, focused and zoomed are set. */
   terminal: string | null;
   mod?: string;
+  /** A mod pane's props, as `tab.new {mod, props}` or `pane.split {mod, props}` gave them. */
+  props?: any;
   tab: string;
   /** The terminal's title (what the program set), or the mod's name. */
   title: string;
@@ -557,3 +559,38 @@ export interface FolderWatch extends Promise<string[]> {
   /** Resolves with [] and releases this call's watch. Safe to call again or after settlement. */
   cancel(): void;
 }
+
+/** What a web view shows now. */
+export interface WebViewStatus {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
+/**
+ * A native web page filling its parent (macOS: WKWebView; elsewhere a note).
+ * `id` names the page across renders and copies: the same id is the same page,
+ * kept (hidden) while not on screen, until webviewClose(id). Changing `url` loads it.
+ * `pane`: the pane showing it; a click in the page focuses that pane.
+ * `newTabMod`: links meant for a new window (and Cmd-clicked ones, in the background)
+ * open as `tab.new {mod: newTabMod, props: {url, id}}`; without it they load in place.
+ * The page draws above Herdr: a popover or overlay over it hides it while open.
+ * Logins persist (Safari-like cookie store shared by every web view).
+ *   WebView.new(this.id, { url: this.url, pane, newTabMod: "browser" })
+ */
+export const WebView: { new(id: string, props: { url: string; pane?: string | null; newTabMod?: string | null }): import("gpui-kit").NativeElement };
+
+/** The page's url, title and history state, or null before it is placed. Live. */
+export function webview(id: string): WebViewStatus | null;
+
+/** "back" | "forward" | "reload" | "stop" | "focus" (gives it the keyboard) | "load" (url:
+ *  a URL, a host such as example.com, or words to search). Throws for an unknown id. */
+export function webviewGo(id: string, action: "back" | "forward" | "reload" | "stop" | "focus" | "load", url?: string): null;
+
+/** Destroys the page. Call from the view's close() when its pane goes. */
+export function webviewClose(id: string): null;
+
+/** A fresh web view id, for the props of a tab you open. */
+export function newWebviewId(): string;
