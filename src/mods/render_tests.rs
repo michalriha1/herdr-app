@@ -234,7 +234,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
             let reply = match name {
-                "readTextFile" if first == "/fixture/app/settings.json" || first == "/fixture/.ssh/config" => Some(Value::Null),
+                "readTextFile"
+                    if matches!(first.as_str(), Some(
+                        "/fixture/app/settings.json" | "/fixture/.ssh/config"
+                        | "/fixture/app/data/agents/store.json" | "/fixture/app/data/spaces/store.json"
+                        | "/fixture/app/data/tabs/store.json"
+                    )) => Some(Value::Null),
                 "readTextFile" => first
                     .as_str()
                     .and_then(|p| p.strip_prefix("/fixture/app/layouts/"))
@@ -255,6 +260,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                     if first == "git"
                         && [
                             json!(["rev-parse", "--show-toplevel"]),
+                            json!(["rev-parse", "--path-format=absolute", "--show-toplevel"]),
                             json!(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
                             json!(["status", "--porcelain=v2", "--branch"]),
                             json!(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"]),
@@ -598,7 +604,11 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
     let mut count = 0;
     for entry in &entries {
         for populated in [false, true] {
-            describe(cx, &staged, entry, populated, props(), updates("current", "current"), None)
+            let mut values = fixture(populated, props(), updates("current", "current"));
+            if matches!(entry.as_str(), "mods/sheet-side" | "mods/sheet-tabs") {
+                values.insert("checking".into(), json!(true));
+            }
+            describe_with_values(cx, &staged, entry, values, None)
                 .unwrap_or_else(|e| panic!("{entry}/{}: {e:#}", if populated { "populated" } else { "empty" }));
             count += 1;
         }
@@ -608,6 +618,25 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
         entries.len(),
         start.elapsed()
     );
+}
+
+#[gpui::test]
+fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (props, expected) in [
+        (json!({"part":"spaces"}), "Spaces"),
+        (json!({"part":"agents"}), "Agents"),
+        (json!({"part":"top"}), "Search"),
+        (json!({"part":"foot"}), "This computer"),
+        (json!({"menu":"machines"}), "Manage machines"),
+        (json!({"menu":"space","space":"s1"}), "Color"),
+    ] {
+        let mut values = fixture(true, props, updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+        assert!(tree.contains(expected), "{tree}");
+    }
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the

@@ -201,6 +201,10 @@ only when expanded. For either panel, put `bare` in the layout block's
 panel's border, rounded corners and background so the layout's surface
 shows through. It uses a 32 pt header without a line beneath it.
 
+Personal layouts can use `sheet-side` (Spaces and Agents lists, sidebar
+header and footer), `sheet-tabs` (tab strip and panel controls),
+`sheet-pane` (pane header), and `sheet-status` (status row).
+
 **Herdr's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
 sounds), where the layout leaves them unset. Herdr (main) has no look of
