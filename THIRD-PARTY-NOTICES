@@ -2,8 +2,8 @@ Herdr third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 4feac2839121c2e88d4313e313de8ac1b55c240d43df86d8b0889970c52fcf8b Cargo.lock
-Input-SHA256: 26d779ba9ae8b6dcd4a5ca62e3d66f7385711ac0b06777a124ccdda71aa5aa83 Cargo.toml
+Input-SHA256: b070817fee40e00697520640199573b3dd78e4bc7242ae4fca70c64e28508ea5 Cargo.lock
+Input-SHA256: f9807da73f00897e5762026b4c2a9a99dcb43f0eda78112f483e16c946a4059f Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -11864,6 +11864,7 @@ Apache License 2.0 (Apache-2.0)
   objc2-quartz-core 0.3.2 — https://github.com/madsmtm/objc2
   objc2-screen-capture-kit 0.3.2 — https://github.com/madsmtm/objc2
   objc2-user-notifications 0.3.2 — https://github.com/madsmtm/objc2
+  objc2-web-kit 0.3.2 — https://github.com/madsmtm/objc2
   paste 1.0.15 — https://github.com/dtolnay/paste
   pathfinder_geometry 0.5.1 — https://github.com/servo/pathfinder
   pathfinder_simd 0.5.6 — https://github.com/servo/pathfinder
