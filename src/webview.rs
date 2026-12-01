@@ -7,6 +7,9 @@
 //! is hidden, its pane closed, a popover covers it) is hidden, not destroyed:
 //! the page keeps its state until the mod calls `webviewClose(id)`.
 //!
+//! `engine: "chromium"` shows the page in Chromium instead (feature `cef`,
+//! see `chromium`): drawn by GPUI like any element, so nothing to hide.
+//!
 //! Other platforms show a short note in its place.
 
 use std::{
@@ -20,6 +23,8 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 use herdr_shell::{ComponentArgs, HostValue};
 use serde_json::{Value, json};
 
+#[cfg(all(target_os = "macos", feature = "cef"))]
+mod chromium;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -45,17 +50,20 @@ struct Meta {
     new_tab_mod: Option<String>,
     /// When the page was last clicked: herdr's focus catches up a moment later.
     clicked: Option<Instant>,
+    /// "chromium", or None for the platform's web view; new tabs keep it.
+    engine: Option<String>,
 }
 
 thread_local! {
     static META: RefCell<HashMap<String, Meta>> = RefCell::new(HashMap::new());
 }
 
-/// What the mod passed: `WebView.new(id, { url, pane?, newTabMod? })`.
+/// What the mod passed: `WebView.new(id, { url, pane?, newTabMod?, engine? })`.
 struct Props {
     url: String,
     pane: Option<String>,
     new_tab_mod: Option<String>,
+    engine: Option<String>,
 }
 
 fn props(value: &HostValue) -> Props {
@@ -65,6 +73,7 @@ fn props(value: &HostValue) -> Props {
         url: text("url").map(|u| normalize_url(&u)).unwrap_or_else(|| "about:blank".into()),
         pane: text("pane"),
         new_tab_mod: text("newTabMod"),
+        engine: text("engine").filter(|e| e == "chromium"),
     }
 }
 
@@ -113,21 +122,21 @@ pub fn new_id() -> String {
 pub fn element(args: ComponentArgs<'_>, _window: &mut Window, _cx: &mut App) -> AnyElement {
     let id = args.id().to_owned();
     let props = props(args.props());
-    if !cfg!(target_os = "macos") {
-        return gpui::div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_sm()
-            .child(format!("Web views need macOS for now. {}", props.url))
-            .into_any_element();
-    }
     META.with_borrow_mut(|meta| {
         let entry = meta.entry(id.clone()).or_default();
         entry.pane = props.pane.clone();
         entry.new_tab_mod = props.new_tab_mod.clone();
+        entry.engine = props.engine.clone();
     });
+    if props.engine.is_some() {
+        #[cfg(all(target_os = "macos", feature = "cef"))]
+        return chromium::element(&id, &props.url, props.pane.as_deref(), _window, _cx);
+        #[cfg(not(all(target_os = "macos", feature = "cef")))]
+        return note("Chromium web views need a Herdr built with the `cef` feature (macOS).");
+    }
+    if !cfg!(target_os = "macos") {
+        return note(&format!("Web views need macOS for now. {}", props.url));
+    }
     gpui::canvas(
         move |bounds, window, _cx| {
             #[cfg(target_os = "macos")]
@@ -140,8 +149,22 @@ pub fn element(args: ComponentArgs<'_>, _window: &mut Window, _cx: &mut App) -> 
     .into_any_element()
 }
 
+fn note(text: &str) -> AnyElement {
+    gpui::div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .text_sm()
+        .child(text.to_owned())
+        .into_any_element()
+}
+
 /// After each draw: moves every view of `window` the frame placed, hides the rest.
 pub fn sync(window: &mut Window, frames: &[gpui::NativeViewFrame]) {
+    #[cfg(all(target_os = "macos", feature = "cef"))]
+    chromium::sync(window, frames, &|id| key(id));
     #[cfg(target_os = "macos")]
     macos::sync(window, frames, &|id| key(id));
     #[cfg(not(target_os = "macos"))]
@@ -166,6 +189,10 @@ pub fn status(id: &str) -> Value {
 
 /// `webviewGo(id, action, url?)`: back, forward, reload, stop, load, focus.
 pub fn go(id: &str, action: &str, url: Option<&str>) -> Result<(), String> {
+    #[cfg(all(target_os = "macos", feature = "cef"))]
+    if chromium::has(id) {
+        return chromium::go(id, action, url.map(normalize_url).as_deref());
+    }
     #[cfg(target_os = "macos")]
     return macos::go(id, action, url.map(normalize_url).as_deref());
     #[cfg(not(target_os = "macos"))]
@@ -177,6 +204,8 @@ pub fn go(id: &str, action: &str, url: Option<&str>) -> Result<(), String> {
 
 /// `webviewClose(id)`: the page is gone for good.
 pub fn close(id: &str) {
+    #[cfg(all(target_os = "macos", feature = "cef"))]
+    chromium::close(id);
     #[cfg(target_os = "macos")]
     macos::close(id);
     META.with_borrow_mut(|meta| meta.remove(id));
@@ -226,12 +255,18 @@ fn lost_focus(id: &str) -> bool {
 /// From the page: a link meant for a new window. Opens a tab of the mod that
 /// asked (`newTabMod`), or returns false so the page loads it in place.
 fn open_tab(id: &str, url: &str, background: bool) -> bool {
-    let Some(name) = META.with_borrow(|meta| meta.get(id).and_then(|m| m.new_tab_mod.clone())) else {
+    let Some((name, engine)) =
+        META.with_borrow(|meta| meta.get(id).and_then(|m| Some((m.new_tab_mod.clone()?, m.engine.clone()))))
+    else {
         return false;
     };
+    let mut props = json!({ "url": url, "id": new_id() });
+    if let Some(engine) = engine {
+        props["engine"] = json!(engine);
+    }
     crate::mods::request(crate::mods::Request::Run {
         name: "tab.new".into(),
-        args: json!({ "mod": name, "props": { "url": url, "id": new_id() }, "focus": !background }),
+        args: json!({ "mod": name, "props": props, "focus": !background }),
     });
     true
 }

@@ -1,6 +1,23 @@
-# herdr-cef: Chromium in a Herdr tab, as a mod
+# herdr-cef: Chromium in a Herdr tab
 
-No changes to Herdr itself. Two parts:
+Two ways:
+
+- **In Herdr (recommended):** build Herdr with `--features cef` and open
+  "New Chromium Tab" (the `browser` mod with `engine: "chromium"`). CEF runs in
+  Herdr's process; frames stay on the GPU (IOSurface → GPUI surface), so it is
+  as smooth as Chrome and menus draw over it. It uses the framework and helper
+  apps from the `herdr-cef.app` that `install.sh` puts in
+  `~/.local/share/herdr-cef/` (or `$HERDR_CEF_APP`). Code:
+  `src/webview/chromium/`.
+
+  ```sh
+  CEF_PATH=$HOME/.local/share/cef cargo build --release --features cef
+  ```
+
+- **As a mod only** (no Herdr changes, slower: every frame is an image file),
+  described below.
+
+The mod-only version has two parts:
 
 - `herdr-cef` (this crate): a small host around the prebuilt CEF (Chromium
   Embedded Framework). Pages render off-screen; each repaint is written as a

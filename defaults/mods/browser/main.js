@@ -1,5 +1,6 @@
 // A web page in a pane: back, forward, reload, an address bar, and a native
-// WebView. Props: { url, id }. `id` names the page; tabs opened by `url_drop`,
+// WebView. Props: { url, id, engine? } (engine "chromium": Chromium, in a
+// Herdr built with it; else the system's WebKit). `id` names the page; tabs opened by `url_drop`,
 // by a page's new-window links and by Cmd-click get one. The last address is
 // kept in shared storage so a restart reopens it.
 import { View, div } from "gpui-kit";
@@ -31,6 +32,7 @@ export default class Browser extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.id = p.id || newWebviewId();
+    this.engine = p.engine === "chromium" ? "chromium" : null;
     // What the page opens with; later loads go through webviewGo.
     this.url = saved()[this.id] || p.url || "about:blank";
     this.input = InputState.new({ value: this.url === "about:blank" ? "" : this.url, placeholder: "Search or enter address" });
@@ -124,7 +126,7 @@ export default class Browser extends View {
     return v_flex().size_full().bg(t.background)
       .child(bar)
       .child(div().flex_1().min_h(0).child(
-        WebView.new(this.id, { url: this.url, pane: pane?.pane ?? null, newTabMod: "browser" }),
+        WebView.new(this.id, { url: this.url, pane: pane?.pane ?? null, newTabMod: "browser", engine: this.engine }),
       ));
   }
 }

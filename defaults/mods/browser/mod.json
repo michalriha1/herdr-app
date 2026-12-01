@@ -3,6 +3,7 @@
   "title": "Browser",
   "focusable": true,
   "palette": [
-    { "title": "New Browser Tab", "command": "tab.new", "args": { "mod": "browser", "props": { "url": "about:blank" } }, "words": "web view url page" }
+    { "title": "New Browser Tab", "command": "tab.new", "args": { "mod": "browser", "props": { "url": "about:blank" } }, "words": "web view url page" },
+    { "title": "New Chromium Tab", "command": "tab.new", "args": { "mod": "browser", "props": { "url": "about:blank", "engine": "chromium" } }, "words": "web view url page chrome cef" }
   ]
 }

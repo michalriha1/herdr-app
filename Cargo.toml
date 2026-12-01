@@ -37,6 +37,12 @@ regex = "1"
 notify = "7"
 sha2 = "0.10"
 
+[features]
+# Chromium (CEF) web views in Herdr's own process: `WebView` with
+# `engine: "chromium"`. Building needs the prebuilt CEF in $CEF_PATH, cmake and
+# ninja; running needs the CEF runtime (extras/herdr-cef/install.sh).
+cef = ["dep:cef", "dep:objc2-metal", "dep:objc2-io-surface", "dep:core-video", "dep:core-foundation", "dep:futures"]
+
 [[test]]
 name = "shot_pixels"
 path = "tests/shot_pixels.rs"
@@ -67,6 +73,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKUIDelegate", "WKWindowFeatures", "WKFrameInfo"] }
 block2 = "0.6"
 raw-window-handle = "0.6"
+# Feature `cef`: Chromium web views (src/webview/chromium).
+cef = { version = "=158.0.0", default-features = false, optional = true }
+objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surface"] }
+objc2-io-surface = { version = "0.3.2", optional = true }
+core-video = { version = "0.5.2", optional = true }
+core-foundation = { version = "0.10.1", optional = true }
+futures = { version = "0.3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 gpui_windows = { package = "gpui-pre-windows", version = "=0.3.8", features = ["render-to-image"] }

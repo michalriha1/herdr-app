@@ -2785,6 +2785,20 @@ impl App {
         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
     }
 
+    /// HERDR: starts dragging `value` as an element's `on_drag` would, for a
+    /// drag that begins outside GPUI's elements (a link in an embedded
+    /// browser). Drop targets receive it with `on_drop::<T>`.
+    pub fn start_drag<T: Render + Clone>(&mut self, value: T, cursor_offset: Point<Pixels>) {
+        let view = self.new(|_| value.clone()).into();
+        self.active_drag = Some(AnyDrag {
+            value: Arc::new(value),
+            view,
+            cursor_offset,
+            cursor_style: None,
+            external_payload_source: None,
+        });
+    }
+
     /// Stops active drag and clears any related effects.
     pub fn stop_active_drag(&mut self, window: &mut Window) -> bool {
         if self.active_drag.is_some() {

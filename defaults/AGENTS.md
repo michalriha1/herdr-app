@@ -1317,8 +1317,10 @@ page filling its parent; `webview(id)` reads its url, title and history state,
 `webviewGo(id, "back" | "forward" | "reload" | "stop" | "focus" | "load", url?)` drives it,
 and `webviewClose(id)` ends it (call it from `close()`). The same id is the same page
 across renders and copies. The page draws above Herdr, so it hides while a popover or
-overlay covers it. The shipped `browser` mod is a complete example:
-`tab.new {mod: "browser", props: {url}}`. The feedback form accepts dropped images with
+overlay covers it. `engine: "chromium"` shows the page in Chromium instead, drawn by
+Herdr like any element so nothing hides it (Herdr built with the `cef` feature). The
+shipped `browser` mod is a complete example: `tab.new {mod: "browser", props: {url}}`
+(add `engine: "chromium"` for Chromium). The feedback form accepts dropped images with
 the same limits, previews and removal as picked images.
 `.id("file-row").drag_paths([absolutePath], { on: machine })` makes a plain layout
 element a file/folder drag source for terminals. Omit `on` (or use null)

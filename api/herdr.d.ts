@@ -578,9 +578,11 @@ export interface WebViewStatus {
  * open as `tab.new {mod: newTabMod, props: {url, id}}`; without it they load in place.
  * The page draws above Herdr: a popover or overlay over it hides it while open.
  * Logins persist (Safari-like cookie store shared by every web view).
+ * `engine: "chromium"`: Chromium instead, drawn by Herdr like any element (nothing
+ * hides it), in a Herdr built with the `cef` feature; elsewhere a note. New tabs keep it.
  *   WebView.new(this.id, { url: this.url, pane, newTabMod: "browser" })
  */
-export const WebView: { new(id: string, props: { url: string; pane?: string | null; newTabMod?: string | null }): import("gpui-kit").NativeElement };
+export const WebView: { new(id: string, props: { url: string; pane?: string | null; newTabMod?: string | null; engine?: "chromium" | null }): import("gpui-kit").NativeElement };
 
 /** The page's url, title and history state, or null before it is placed. Live. */
 export function webview(id: string): WebViewStatus | null;
